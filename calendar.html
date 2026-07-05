@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Выбор даты</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root{
+    --bg:#17212b; --card:#1d2733; --fg:#e9edf1; --muted:#6d7f8f;
+    --accent:#f5793b; --accent-fg:#fff; --line:#26333f; --btn:#2b3a49;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0; height:100%}
+  body{
+    background:var(--bg); color:var(--fg);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    display:flex; flex-direction:column; min-height:100%;
+    padding:14px; gap:14px;
+  }
+  .head{
+    display:flex; align-items:center; justify-content:space-between;
+    background:var(--card); border-radius:14px; padding:14px 16px; font-size:17px; font-weight:600;
+  }
+  .head .chev{color:var(--muted); font-size:14px}
+  .cal{background:var(--card); border-radius:16px; padding:14px 12px}
+  .monthbar{display:flex; align-items:center; justify-content:space-between; padding:2px 6px 12px}
+  .monthbar .title{font-size:18px; font-weight:700}
+  .nav{display:flex; gap:6px}
+  .nav button{
+    background:var(--btn); color:var(--fg); border:0; border-radius:10px;
+    width:38px; height:34px; font-size:16px; cursor:pointer;
+  }
+  .nav button:active{background:#33475a}
+  .grid{display:grid; grid-template-columns:repeat(7,1fr); gap:4px}
+  .dow{color:var(--muted); font-size:13px; text-align:center; padding:6px 0 8px; font-weight:600}
+  .day{
+    aspect-ratio:1/1; display:flex; align-items:center; justify-content:center;
+    border-radius:50%; font-size:15px; cursor:pointer; user-select:none;
+  }
+  .day.out{color:var(--muted); opacity:.45; cursor:default}
+  .day.sel{background:var(--accent); color:var(--accent-fg); font-weight:700}
+  .day.today:not(.sel){box-shadow:inset 0 0 0 1.5px var(--accent)}
+  .day:not(.out):not(.sel):active{background:var(--btn)}
+  .time{
+    background:var(--card); border-radius:16px; padding:14px 16px;
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .time .lbl{font-size:15px; color:var(--muted)}
+  .stepper{display:flex; align-items:center; gap:14px}
+  .stepper button{
+    background:var(--btn); color:var(--fg); border:0; border-radius:50%;
+    width:40px; height:40px; font-size:22px; line-height:1; cursor:pointer;
+  }
+  .stepper button:active{background:#33475a}
+  .clock{font-size:26px; font-weight:700; min-width:96px; text-align:center; font-variant-numeric:tabular-nums}
+  .presets{display:flex; gap:8px; flex-wrap:wrap; margin-top:2px}
+  .presets button{
+    background:var(--btn); color:var(--fg); border:0; border-radius:10px;
+    padding:8px 12px; font-size:14px; cursor:pointer;
+  }
+  .presets button.on{background:var(--accent); color:var(--accent-fg)}
+  .done{
+    margin-top:auto; background:var(--accent); color:var(--accent-fg); border:0;
+    border-radius:14px; padding:16px; font-size:17px; font-weight:700; cursor:pointer;
+  }
+  .done:active{filter:brightness(.94)}
+</style>
+</head>
+<body>
+  <div class="head"><span id="selLabel">—</span><span class="chev">▾</span></div>
+
+  <div class="cal">
+    <div class="monthbar">
+      <div class="title" id="monthTitle">—</div>
+      <div class="nav">
+        <button id="prev" aria-label="Предыдущий месяц">‹</button>
+        <button id="next" aria-label="Следующий месяц">›</button>
+      </div>
+    </div>
+    <div class="grid" id="dow"></div>
+    <div class="grid" id="days"></div>
+  </div>
+
+  <div>
+    <div class="time">
+      <span class="lbl">Время</span>
+      <div class="stepper">
+        <button id="tminus">–</button>
+        <div class="clock" id="clock">09:00</div>
+        <button id="tplus">+</button>
+      </div>
+    </div>
+    <div class="presets" id="presets"></div>
+  </div>
+
+  <button class="done" id="done">Готово</button>
+
+<script>
+(function(){
+  "use strict";
+  var tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  if (tg){ tg.ready(); tg.expand(); }
+
+  var MONTHS = ["января","февраля","марта","апреля","мая","июня","июля",
+                "августа","сентября","октября","ноября","декабря"];
+  var MONTHS_NOM = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль",
+                    "Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
+  var DOW_SHORT = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
+  var WEEKDAYS = ["воскресенье","понедельник","вторник","среда","четверг","пятница","суббота"];
+
+  var now = new Date();
+  var view = new Date(now.getFullYear(), now.getMonth(), 1);
+  var sel = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var minutes = 9*60; // 09:00
+
+  function pad(n){ return (n<10?"0":"")+n; }
+  function sameDay(a,b){ return a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate(); }
+
+  // рендер шапки дней недели
+  var dowEl = document.getElementById("dow");
+  DOW_SHORT.forEach(function(d){ var c=document.createElement("div"); c.className="dow"; c.textContent=d; dowEl.appendChild(c); });
+
+  function renderMonth(){
+    document.getElementById("monthTitle").textContent = MONTHS_NOM[view.getMonth()]+" "+view.getFullYear();
+    var days = document.getElementById("days"); days.innerHTML="";
+    var first = new Date(view.getFullYear(), view.getMonth(), 1);
+    var startDow = (first.getDay()+6)%7; // Пн=0
+    var start = new Date(first); start.setDate(1-startDow);
+    for (var i=0;i<42;i++){
+      var d = new Date(start); d.setDate(start.getDate()+i);
+      var cell = document.createElement("div");
+      cell.className = "day";
+      cell.textContent = d.getDate();
+      var inMonth = d.getMonth()===view.getMonth();
+      if (!inMonth) cell.classList.add("out");
+      if (sameDay(d, now)) cell.classList.add("today");
+      if (sameDay(d, sel)) cell.classList.add("sel");
+      if (inMonth){
+        (function(dd){ cell.addEventListener("click", function(){ sel = dd; renderMonth(); renderLabel(); }); })(new Date(d));
+      }
+      days.appendChild(cell);
+    }
+  }
+
+  function renderLabel(){
+    var wd = WEEKDAYS[sel.getDay()];
+    document.getElementById("selLabel").textContent = wd+", "+sel.getDate()+" "+MONTHS[sel.getMonth()]+" · "+clockStr();
+  }
+  function clockStr(){ return pad(Math.floor(minutes/60))+":"+pad(minutes%60); }
+  function renderClock(){ document.getElementById("clock").textContent = clockStr(); syncPresets(); renderLabel(); }
+
+  document.getElementById("prev").addEventListener("click", function(){ view.setMonth(view.getMonth()-1); renderMonth(); });
+  document.getElementById("next").addEventListener("click", function(){ view.setMonth(view.getMonth()+1); renderMonth(); });
+  document.getElementById("tminus").addEventListener("click", function(){ minutes=(minutes+1440-30)%1440; renderClock(); });
+  document.getElementById("tplus").addEventListener("click", function(){ minutes=(minutes+30)%1440; renderClock(); });
+
+  // пресеты времени
+  var PRESETS = [["Утро","09:00",9*60],["День","12:00",12*60],["После обеда","15:00",15*60],["Вечер","18:00",18*60]];
+  var presetsEl = document.getElementById("presets");
+  PRESETS.forEach(function(p){
+    var b=document.createElement("button"); b.textContent=p[1]; b.dataset.min=p[2];
+    b.addEventListener("click", function(){ minutes=p[2]; renderClock(); });
+    presetsEl.appendChild(b);
+  });
+  function syncPresets(){
+    Array.prototype.forEach.call(presetsEl.children, function(b){
+      b.classList.toggle("on", Number(b.dataset.min)===minutes);
+    });
+  }
+
+  var _token = new URLSearchParams(location.search).get("token") || "";
+  function submit(){
+    var payload = {
+      token: _token,
+      date: sel.getFullYear()+"-"+pad(sel.getMonth()+1)+"-"+pad(sel.getDate()),
+      time: clockStr()
+    };
+    if (tg && tg.sendData){ tg.sendData(JSON.stringify(payload)); tg.close(); }
+    else { alert("Выбрано: "+payload.date+" "+payload.time+" (token "+_token+")\n(вне Telegram — предпросмотр)"); }
+  }
+  document.getElementById("done").addEventListener("click", submit);
+  // Нативная кнопка Telegram, если доступна
+  if (tg && tg.MainButton){
+    tg.MainButton.setText("Готово"); tg.MainButton.show(); tg.MainButton.onClick(submit);
+  }
+
+  renderMonth(); renderClock();
+})();
+</script>
+</body>
+</html>
